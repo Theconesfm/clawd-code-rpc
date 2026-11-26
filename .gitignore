@@ -1,0 +1,7 @@
+# personal / runtime files
+config.json
+state.json
+state.json.*
+daemon.log
+daemon.pid
+node_modules/

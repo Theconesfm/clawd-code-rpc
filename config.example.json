@@ -1,0 +1,9 @@
+{
+  "clientId": "YOUR_DISCORD_APPLICATION_ID",
+  "defaultProjectVisibility": "show",
+  "projects": {},
+  "rename": {},
+  "scratchName": "a scratch project",
+  "showFiles": true,
+  "buttons": []
+}
