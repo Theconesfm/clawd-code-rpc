@@ -24,11 +24,12 @@ Each state has its own animated Clawd picture and a coloured status badge, plus 
    Keep each file name without `.png` as its key (`status_working`, `status_thinking`, `status_waiting`, `status_idle`).
 3. **Install** (needs Node 18+):
    ```sh
-   git clone <this repo> ~/.claude/discord-rpc
-   cd ~/.claude/discord-rpc
+   git clone https://github.com/Theconesfm/clawd-code-rpc.git
+   cd clawd-code-rpc
    node install.js
    ```
-   This adds the hooks to `~/.claude/settings.json` (and backs it up first), then creates `config.json`.
+   Clone it anywhere you like. `install.js` adds hooks pointing at that folder to `~/.claude/settings.json` (and backs that file up first), then creates `config.json`.
+   If you move the folder later, run `node install.js` again from the new location.
 4. Put your Application ID in `config.json` as `clientId`, then start a new Claude Code session.
 
 To uninstall, run `node install.js --uninstall`.
