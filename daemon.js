@@ -13,7 +13,8 @@ const PIDFILE = path.join(DIR, "daemon.pid");
 const LOG = path.join(DIR, "daemon.log");
 const config = JSON.parse(fs.readFileSync(path.join(DIR, "config.json"), "utf8"));
 
-const STALE_MS = 30 * 60 * 1000; // a session with no events for 30 min is treated as gone
+const STALE_MS = 15 * 60 * 1000; // no hook event or transcript write for 15 min: session is gone
+const STUCK_MS = 5 * 60 * 1000; // "thinking"/"working" with no activity for 5 min: treat as idle
 const EXIT_AFTER_IDLE_MS = 5 * 60 * 1000; // exit when nothing is active for 5 min
 const MIN_UPDATE_MS = 5000; // Discord allows about 5 updates per 20 s
 const IDLE_ROTATE_MS = 20000;
@@ -42,10 +43,28 @@ function readState() {
   }
 }
 
+// Last sign of life: the latest hook event or transcript write, whichever is newer.
+function lastActive(s) {
+  let t = s.updated || 0;
+  try {
+    if (s.transcript) t = Math.max(t, fs.statSync(s.transcript).mtimeMs);
+  } catch {}
+  return t;
+}
+
 function currentSession() {
   const now = Date.now();
-  const live = Object.values(readState().sessions || {}).filter((s) => now - s.updated < STALE_MS);
-  live.sort((a, b) => b.updated - a.updated);
+  const live = [];
+  for (const s of Object.values(readState().sessions || {})) {
+    const active = lastActive(s);
+    if (now - active > STALE_MS) continue; // closed without a SessionEnd event
+    // An interrupted turn never fires Stop, so a quiet "thinking"/"working" session is really idle.
+    const status = (s.status === "thinking" || s.status === "working") && now - active > STUCK_MS ? "idle" : s.status;
+    live.push({ ...s, status, active });
+  }
+  // Show a session that is doing something before an idle one, then the most recently active.
+  const busy = (s) => (s.status === "idle" ? 0 : 1);
+  live.sort((a, b) => busy(b) - busy(a) || b.active - a.active);
   return { session: live[0], count: live.length };
 }
 
