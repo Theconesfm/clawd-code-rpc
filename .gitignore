@@ -5,3 +5,4 @@ state.json.*
 daemon.log
 daemon.pid
 node_modules/
+CLAUDE.local.md
