@@ -20,7 +20,12 @@ if (fs.existsSync(SETTINGS)) {
 }
 settings.hooks = settings.hooks || {};
 
-const isOurs = (h) => typeof h.command === "string" && h.command.includes("discord-rpc") && h.command.includes("hook.js");
+// Ours = a `node ".../hook.js"` hook whose folder also holds discord-ipc.js (any install location).
+function isOurs(h) {
+  const m = typeof h.command === "string" && /node\s+"([^"]*hook\.js)"/.exec(h.command);
+  if (!m) return false;
+  return m[1] === hookPath || fs.existsSync(path.join(path.dirname(m[1]), "discord-ipc.js"));
+}
 
 for (const ev of EVENTS) {
   // drop any previous copy of our hook (also handles a moved install folder)
