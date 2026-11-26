@@ -17,20 +17,22 @@ Each state has its own animated Clawd picture and a coloured status badge, plus 
 
 ## Setup
 
-1. **Create a Discord app** at <https://discord.com/developers/applications> → **New Application**.
-   The app name is the bold title on your status (Discord blocks "Claude", so try *Clawd Code*).
-   Copy the **Application ID**.
-2. **Upload the badges.** In the app, go to **Rich Presence → Art Assets** and upload the four files in [`assets/`](assets/).
-   Keep each file name without `.png` as its key (`status_working`, `status_thinking`, `status_waiting`, `status_idle`).
-3. **Install** (needs Node 18+):
-   ```sh
-   git clone https://github.com/Theconesfm/clawd-code-rpc.git
-   cd clawd-code-rpc
-   node install.js
-   ```
-   Clone it anywhere you like. `install.js` adds hooks pointing at that folder to `~/.claude/settings.json` (and backs that file up first), then creates `config.json`.
-   If you move the folder later, run `node install.js` again from the new location.
-4. Put your Application ID in `config.json` as `clientId`, then start a new Claude Code session.
+You need [Node.js 18+](https://nodejs.org) and the Discord desktop app open.
+
+1. Download this repo ([ZIP](https://github.com/Theconesfm/clawd-code-rpc/archive/refs/heads/main.zip) or `git clone https://github.com/Theconesfm/clawd-code-rpc.git`) and put the folder where you want to keep it.
+2. Run the setup:
+   - **Windows:** double-click `setup.cmd`
+   - **macOS / Linux:** run `./setup.sh` (or `node setup.js`)
+
+The setup walks you through everything and only asks for what it needs:
+
+1. **Your Discord app.** It opens the developer portal, where you create an app (its name is the bold title on your status; Discord blocks "Claude", so try *Clawd Code*). You paste the **Application ID** and the setup checks it with Discord.
+2. **Badges (optional).** It opens the `assets` folder and your app's **Art Assets** page so you can upload the four status dots.
+3. **Privacy.** You choose whether to show file names and project names.
+4. **Install.** It saves `config.json` and adds the Claude Code hooks to `~/.claude/settings.json`, backing that file up first and leaving your other hooks alone.
+5. **Preview.** It shows a test status on your Discord profile for a few seconds.
+
+Then start Claude Code. Run the setup again any time to change answers. If you move the folder, run it again from the new location.
 
 To uninstall, run `node install.js --uninstall`.
 

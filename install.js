@@ -1,53 +1,69 @@
 // Installs (or with --uninstall removes) the Claude Code hooks for Clawd Code presence.
-// Usage: node install.js [--uninstall]
+// Usage: node install.js [--uninstall]      (or run setup.js for the guided setup)
 "use strict";
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const SETTINGS = path.join(os.homedir(), ".claude", "settings.json");
 const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "Notification", "Stop", "SessionEnd"];
 const hookPath = path.join(__dirname, "hook.js").replace(/\\/g, "/");
 const command = `node "${hookPath}"`;
-const uninstall = process.argv.includes("--uninstall");
 
-let settings = {};
-if (fs.existsSync(SETTINGS)) {
-  settings = JSON.parse(fs.readFileSync(SETTINGS, "utf8"));
-  const backup = `${SETTINGS}.bak-${Date.now()}`;
-  fs.copyFileSync(SETTINGS, backup);
-  console.log("Backed up settings to", backup);
+function settingsPath() {
+  return path.join(os.homedir(), ".claude", "settings.json");
 }
-settings.hooks = settings.hooks || {};
 
-// Ours = a `node ".../hook.js"` hook whose folder also holds discord-ipc.js (any install location).
+// Ours = a `node ".../hook.js"` hook that is this install, another copy of it (folder has
+// discord-ipc.js), or a dead hook whose file no longer exists (e.g. an old, deleted install).
 function isOurs(h) {
-  const m = typeof h.command === "string" && /node\s+"([^"]*hook\.js)"/.exec(h.command);
+  const m = typeof h.command === "string" && /^node\s+"([^"]*hook\.js)"$/.exec(h.command.trim());
   if (!m) return false;
-  return m[1] === hookPath || fs.existsSync(path.join(path.dirname(m[1]), "discord-ipc.js"));
+  if (m[1] === hookPath) return true;
+  if (fs.existsSync(path.join(path.dirname(m[1]), "discord-ipc.js"))) return true;
+  return !fs.existsSync(m[1]);
 }
 
-for (const ev of EVENTS) {
-  // drop any previous copy of our hook (also handles a moved install folder)
-  const groups = (settings.hooks[ev] || [])
-    .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !isOurs(h)) }))
-    .filter((g) => g.hooks.length);
-  if (!uninstall) {
-    const group = { hooks: [{ type: "command", command, timeout: 5 }] };
-    if (ev === "PreToolUse") group.matcher = "*";
-    groups.push(group);
+/** Add (or remove) our hooks in ~/.claude/settings.json. Returns the backup path, if any. */
+function installHooks({ uninstall = false, log = console.log } = {}) {
+  const file = settingsPath();
+  let settings = {};
+  let backup = null;
+  if (fs.existsSync(file)) {
+    settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    backup = `${file}.bak-${Date.now()}`;
+    fs.copyFileSync(file, backup);
+    log(`Backed up ${file} to ${path.basename(backup)}`);
   }
-  if (groups.length) settings.hooks[ev] = groups;
-  else delete settings.hooks[ev];
-}
-if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  settings.hooks = settings.hooks || {};
 
-fs.mkdirSync(path.dirname(SETTINGS), { recursive: true });
-fs.writeFileSync(SETTINGS, JSON.stringify(settings, null, 2));
+  for (const ev of EVENTS) {
+    const groups = (settings.hooks[ev] || [])
+      .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !isOurs(h)) }))
+      .filter((g) => g.hooks.length);
+    if (!uninstall) {
+      const group = { hooks: [{ type: "command", command, timeout: 5 }] };
+      if (ev === "PreToolUse") group.matcher = "*";
+      groups.push(group);
+    }
+    if (groups.length) settings.hooks[ev] = groups;
+    else delete settings.hooks[ev];
+  }
+  if (!Object.keys(settings.hooks).length) delete settings.hooks;
 
-const cfg = path.join(__dirname, "config.json");
-if (!uninstall && !fs.existsSync(cfg)) {
-  fs.copyFileSync(path.join(__dirname, "config.example.json"), cfg);
-  console.log("Created config.json - put your Discord Application ID in it.");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(settings, null, 2));
+  log(uninstall ? "Hooks removed." : `Hooks installed for: ${EVENTS.join(", ")}`);
+  return backup;
 }
-console.log(uninstall ? "Hooks removed." : `Hooks installed for: ${EVENTS.join(", ")}`);
+
+module.exports = { installHooks, settingsPath, EVENTS };
+
+if (require.main === module) {
+  const uninstall = process.argv.includes("--uninstall");
+  installHooks({ uninstall });
+  const cfg = path.join(__dirname, "config.json");
+  if (!uninstall && !fs.existsSync(cfg)) {
+    fs.copyFileSync(path.join(__dirname, "config.example.json"), cfg);
+    console.log("Created config.json - put your Discord Application ID in it (or run: node setup.js).");
+  }
+}
