@@ -94,7 +94,7 @@ function idleFrame(project, live) {
   const L = getLifetime();
   const frames = [];
   if (L) {
-    if (L.streak > 0) frames.push([`${L.streak}-day streak`, `Day ${L.dayN} · ${L.sessions.toLocaleString("en-US")} sessions`]);
+    if (L.streak > 0) frames.push([`${L.streak}-day streak`, `Day ${L.dayN} · ${L.sessions.toLocaleString("en-US")} sessions all-time`]);
     frames.push([`${L.prompts.toLocaleString("en-US")} prompts all-time`, `${L.activeDays} active days`]);
   }
   frames.push([`Idle in ${project}`, join(live.model, live.prompts ? `${live.prompts} prompts` : null, live.tokens && `${live.tokens} tokens`)]);
@@ -123,7 +123,7 @@ function buildActivity({ session, count }) {
   } else {
     [details, state] = idleFrame(project, live);
   }
-  if (count > 1) state = join(state, `${count} sessions`);
+  if (count > 1) state = join(state, `${count} open now`);
 
   const activity = {
     details: fit(details),
