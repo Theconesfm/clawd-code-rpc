@@ -61,6 +61,7 @@ function main(input) {
       s.status = "idle";
     } else if (event === "UserPromptSubmit") {
       s.status = "thinking";
+      state.lastPrompt = now; // the daemon turns off after afkMinutes without one
       s.tool = s.file = null;
     } else if (event === "PreToolUse") {
       s.status = "working";
@@ -83,7 +84,9 @@ function main(input) {
   fs.renameSync(tmp, STATE);
 
   const config = readJSON(path.join(DIR, "config.json"), {});
-  if (event !== "SessionEnd" && /^\d{15,22}$/.test(String(config.clientId)) && !daemonRunning()) startDaemon();
+  // Start only when you are present, so Claude working on alone after an AFK shutdown doesn't relaunch it.
+  const present = event === "SessionStart" || event === "UserPromptSubmit";
+  if (present && /^\d{15,22}$/.test(String(config.clientId)) && !daemonRunning()) startDaemon();
 }
 
 let raw = "";

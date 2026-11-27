@@ -16,6 +16,9 @@ const config = JSON.parse(fs.readFileSync(path.join(DIR, "config.json"), "utf8")
 const STALE_MS = 15 * 60 * 1000; // no hook event or transcript write for 15 min: session is gone
 const STUCK_MS = 5 * 60 * 1000; // "thinking"/"working" with no activity for 5 min: treat as idle
 const EXIT_AFTER_IDLE_MS = 5 * 60 * 1000; // exit when nothing is active for 5 min
+// Exit when you haven't sent a prompt for this long (config.afkMinutes, default 5; 0 turns it off).
+const AFK_MS = (Number.isFinite(config.afkMinutes) ? config.afkMinutes : 5) * 60 * 1000;
+const STARTED_AT = Date.now();
 const MIN_UPDATE_MS = 5000; // Discord allows about 5 updates per 20 s
 const IDLE_ROTATE_MS = 20000;
 const LIFETIME_REFRESH_MS = 30 * 60 * 1000;
@@ -176,6 +179,10 @@ async function tick() {
   const cur = currentSession();
   if (cur.session) idleSince = Date.now();
   else if (Date.now() - idleSince > EXIT_AFTER_IDLE_MS) return shutdown("no active sessions");
+  if (AFK_MS > 0) {
+    const lastPrompt = Math.max(readState().lastPrompt || 0, STARTED_AT);
+    if (Date.now() - lastPrompt > AFK_MS) return shutdown(`AFK: no prompt for ${Math.round(AFK_MS / 60000)} min`);
+  }
 
   if (!(await ensureConnected())) return;
   const activity = buildActivity(cur);
