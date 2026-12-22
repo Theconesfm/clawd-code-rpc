@@ -1,4 +1,4 @@
-// Presence daemon: watches state.json (written by hook.js) and shows it on your Discord profile.
+// Presence daemon: watches sessions/ (written by hook.js) and shows it on your Discord profile.
 // Layout follows claude-rpc (MIT, github.com/rar-file/claude-rpc); the large images are
 // claude-rpc's hosted GIFs. Started by hook.js; exits on its own when no session is active.
 "use strict";
@@ -6,19 +6,20 @@ const fs = require("fs");
 const path = require("path");
 const { DiscordIPC } = require("./discord-ipc");
 const { sessionStats, lifetimeStats } = require("./stats");
+const { claim, beat, release } = require("./pidfile");
 
 const DIR = __dirname;
-const STATE = path.join(DIR, "state.json");
-const PIDFILE = path.join(DIR, "daemon.pid");
+const SESSIONS = path.join(DIR, "sessions");
 const LOG = path.join(DIR, "daemon.log");
 const config = JSON.parse(fs.readFileSync(path.join(DIR, "config.json"), "utf8"));
 
 const STALE_MS = 15 * 60 * 1000; // no hook event or transcript write for 15 min: session is gone
-const STUCK_MS = 5 * 60 * 1000; // "thinking"/"working" with no activity for 5 min: treat as idle
+const STUCK_MS = 5 * 60 * 1000; // any busy status with no activity for 5 min: treat as idle
+const PRUNE_MS = 24 * 60 * 60 * 1000; // delete session files untouched for a day
+const LOG_MAX = 256 * 1024; // trim the log to its last quarter at startup when larger than this
 const EXIT_AFTER_IDLE_MS = 5 * 60 * 1000; // exit when nothing is active for 5 min
 // Exit when you haven't sent a prompt for this long (config.afkMinutes, default 5; 0 turns it off).
 const AFK_MS = (Number.isFinite(config.afkMinutes) ? config.afkMinutes : 5) * 60 * 1000;
-const STARTED_AT = Date.now();
 const MIN_UPDATE_MS = 5000; // Discord allows about 5 updates per 20 s
 const IDLE_ROTATE_MS = 20000;
 const LIFETIME_REFRESH_MS = 30 * 60 * 1000;
@@ -38,12 +39,25 @@ function log(msg) {
   } catch {}
 }
 
-function readState() {
+function trimLog() {
   try {
-    return JSON.parse(fs.readFileSync(STATE, "utf8"));
-  } catch {
-    return { sessions: {} };
+    const buf = fs.readFileSync(LOG);
+    if (buf.length > LOG_MAX) fs.writeFileSync(LOG, buf.subarray(buf.indexOf(10, buf.length - LOG_MAX / 4) + 1));
+  } catch {}
+}
+
+let lastPrompt = Date.now(); // newest prompt in any session; kept here because ended sessions are deleted
+function readSessions() {
+  const out = [];
+  for (const f of fs.readdirSync(SESSIONS)) {
+    const file = path.join(SESSIONS, f);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > PRUNE_MS) fs.unlinkSync(file);
+      else if (f.endsWith(".json")) out.push(JSON.parse(fs.readFileSync(file, "utf8")));
+    } catch {} // being replaced or removed right now; the next tick reads it
   }
+  for (const s of out) lastPrompt = Math.max(lastPrompt, s.lastPrompt || 0);
+  return out;
 }
 
 // Last sign of life: the latest hook event or transcript write, whichever is newer.
@@ -58,11 +72,11 @@ function lastActive(s) {
 function currentSession() {
   const now = Date.now();
   const live = [];
-  for (const s of Object.values(readState().sessions || {})) {
+  for (const s of readSessions()) {
     const active = lastActive(s);
     if (now - active > STALE_MS) continue; // closed without a SessionEnd event
-    // An interrupted turn never fires Stop, so a quiet "thinking"/"working" session is really idle.
-    const status = (s.status === "thinking" || s.status === "working") && now - active > STUCK_MS ? "idle" : s.status;
+    // An interrupted turn never fires Stop, so a quiet session is really idle.
+    const status = now - active > STUCK_MS ? "idle" : s.status;
     live.push({ ...s, status, active });
   }
   // Show a session that is doing something before an idle one, then the most recently active.
@@ -148,6 +162,9 @@ let lastSent = "";
 let lastSentAt = 0;
 let idleSince = Date.now();
 let pending = null;
+let busy = false;
+let exiting = false;
+let connectError = "";
 
 async function ensureConnected() {
   if (rpc && rpc.ready) return true;
@@ -166,21 +183,34 @@ async function ensureConnected() {
     };
     const user = await rpc.connect();
     log(`connected to Discord as ${user ? user.username : "unknown"}`);
-    lastSent = "";
+    lastSent = connectError = "";
     return true;
   } catch (e) {
-    log("connect failed: " + e.message);
+    if (e.message !== connectError) log("connect failed: " + e.message); // retried every 5 s, so log it once
+    connectError = e.message;
     rpc = null;
     return false;
   }
 }
 
 async function tick() {
+  if (busy || exiting) return; // one at a time, or a slow Discord would get a new connection per tick
+  busy = true;
+  try {
+    await update();
+  } catch (e) {
+    log("update failed: " + e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+async function update() {
+  if (!beat()) return shutdown("another daemon took over");
   const cur = currentSession();
   if (cur.session) idleSince = Date.now();
   else if (Date.now() - idleSince > EXIT_AFTER_IDLE_MS) return shutdown("no active sessions");
   if (AFK_MS > 0) {
-    const lastPrompt = Math.max(readState().lastPrompt || 0, STARTED_AT);
     if (Date.now() - lastPrompt > AFK_MS) return shutdown(`AFK: no prompt for ${Math.round(AFK_MS / 60000)} min`);
   }
 
@@ -199,28 +229,30 @@ async function tick() {
 }
 
 function shutdown(reason) {
+  if (exiting) return;
+  exiting = true;
   log("exiting: " + reason);
   try {
     if (rpc) rpc.setActivity(null);
   } catch {}
   setTimeout(() => {
-    try {
-      if (fs.readFileSync(PIDFILE, "utf8").trim() === String(process.pid)) fs.unlinkSync(PIDFILE);
-    } catch {}
+    release();
     process.exit(0);
   }, 300);
 }
 
-module.exports = { buildActivity }; // for testing
+module.exports = { buildActivity, currentSession }; // for testing
 
 if (require.main === module) {
   if (!config.clientId || !/^\d{15,22}$/.test(String(config.clientId))) {
     log("no valid clientId in config.json; exiting");
     process.exit(1);
   }
-  fs.writeFileSync(PIDFILE, String(process.pid));
+  if (!claim()) process.exit(0); // already running
+  fs.mkdirSync(SESSIONS, { recursive: true });
+  trimLog();
   log("daemon started, pid " + process.pid);
-  fs.watchFile(STATE, { interval: 1000 }, () => tick());
+  fs.watchFile(SESSIONS, { interval: 1000 }, () => tick());
   setInterval(tick, IDLE_ROTATE_MS / 4); // idle rotation, Discord restarts, stale sessions
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

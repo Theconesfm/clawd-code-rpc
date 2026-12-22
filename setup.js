@@ -7,6 +7,7 @@ const readline = require("readline");
 const { spawn } = require("child_process");
 const { DiscordIPC } = require("./discord-ipc");
 const { installHooks } = require("./install");
+const { runningPid, release } = require("./pidfile");
 
 const DIR = __dirname;
 const CONFIG = path.join(DIR, "config.json");
@@ -82,13 +83,12 @@ async function checkId(id) {
 }
 
 function stopRunningDaemon() {
+  const pid = runningPid();
+  if (!pid) return;
   try {
-    const pid = parseInt(fs.readFileSync(path.join(DIR, "daemon.pid"), "utf8"), 10);
-    if (pid) process.kill(pid);
+    process.kill(pid);
   } catch {}
-  try {
-    fs.unlinkSync(path.join(DIR, "daemon.pid"));
-  } catch {}
+  release(pid);
 }
 
 async function main() {

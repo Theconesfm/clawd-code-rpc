@@ -6,27 +6,28 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const { runningPid } = require("./pidfile");
 
 const DIR = __dirname;
-const STATE = path.join(DIR, "state.json");
-const PIDFILE = path.join(DIR, "daemon.pid");
+const SESSIONS = path.join(DIR, "sessions"); // one file per session, so parallel hooks can't overwrite each other
 
-function readJSON(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return fallback;
+// Windows briefly locks a file while another process reads or replaces it.
+function retry(fn) {
+  for (let i = 0; ; i++) {
+    try {
+      return fn();
+    } catch (e) {
+      if (i >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
 }
 
-function daemonRunning() {
-  const pid = parseInt(readJSON(PIDFILE, null), 10);
-  if (!pid) return false;
+function readJSON(file, fallback) {
   try {
-    process.kill(pid, 0);
-    return true;
+    return JSON.parse(retry(() => fs.readFileSync(file, "utf8")));
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -46,22 +47,22 @@ function toolLabel(name) {
 
 function main(input) {
   const event = input.hook_event_name;
-  const id = input.session_id || "default";
-  const state = readJSON(STATE, { sessions: {} });
+  const id = String(input.session_id || "default").replace(/[^\w-]/g, "_");
+  const file = path.join(SESSIONS, id + ".json");
   const now = Date.now();
-  const s = state.sessions[id] || { start: now };
+  const s = readJSON(file, { start: now });
   s.project = path.basename(input.cwd || process.cwd());
   if (input.transcript_path) s.transcript = input.transcript_path;
   s.updated = now;
 
   if (event === "SessionEnd") {
-    delete state.sessions[id];
+    retry(() => fs.rmSync(file, { force: true }));
   } else {
     if (event === "SessionStart") {
       s.status = "idle";
     } else if (event === "UserPromptSubmit") {
       s.status = "thinking";
-      state.lastPrompt = now; // the daemon turns off after afkMinutes without one
+      s.lastPrompt = now; // the daemon turns off after afkMinutes without one
       s.tool = s.file = null;
     } else if (event === "PreToolUse") {
       s.status = "working";
@@ -76,17 +77,20 @@ function main(input) {
       s.status = "idle";
       s.tool = s.file = null;
     }
-    state.sessions[id] = s;
+    fs.mkdirSync(SESSIONS, { recursive: true });
+    const tmp = `${file}.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(s));
+    try {
+      retry(() => fs.renameSync(tmp, file));
+    } catch {
+      fs.rmSync(tmp, { force: true });
+    }
   }
-
-  const tmp = STATE + "." + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(state));
-  fs.renameSync(tmp, STATE);
 
   const config = readJSON(path.join(DIR, "config.json"), {});
   // Start only when you are present, so Claude working on alone after an AFK shutdown doesn't relaunch it.
   const present = event === "SessionStart" || event === "UserPromptSubmit";
-  if (present && /^\d{15,22}$/.test(String(config.clientId)) && !daemonRunning()) startDaemon();
+  if (present && /^\d{15,22}$/.test(String(config.clientId)) && !runningPid()) startDaemon();
 }
 
 let raw = "";

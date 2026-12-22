@@ -50,11 +50,12 @@ To uninstall, run `node install.js --uninstall`.
 
 ## How it works
 
-- `hook.js` runs on each Claude Code hook event (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Notification`, `Stop`, `SessionEnd`). It records the session's status in `state.json` and starts the daemon if it isn't running.
-- `daemon.js` watches `state.json`, reads model, prompt and token counts from the session transcript (`stats.js`), and sends the status to Discord (`discord-ipc.js`). Updates are rate-limited to Discord's allowance.
+- `hook.js` runs on each Claude Code hook event (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Notification`, `Stop`, `SessionEnd`). It records the session's status in `sessions/`, one file per session, and starts the daemon if it isn't running.
+- `daemon.js` watches `sessions/`, reads model, prompt and token counts from the session transcript (`stats.js`), and sends the status to Discord (`discord-ipc.js`). Updates are rate-limited to Discord's allowance.
+- `pidfile.js` makes sure only one daemon runs.
 - `make_dots.py` redraws the badge images using pure Python.
 
-Run the daemon with `RPC_DEBUG=1` to log every update Discord accepts to `daemon.log`.
+Run the tests with `node --test`. Run the daemon with `RPC_DEBUG=1` to log every update Discord accepts to `daemon.log`.
 
 ## Credits
 

@@ -3,6 +3,7 @@
 "use strict";
 const net = require("net");
 
+const READY_TIMEOUT_MS = 10000;
 const OP = { HANDSHAKE: 0, FRAME: 1, CLOSE: 2, PING: 3, PONG: 4 };
 
 function pipePath(i) {
@@ -51,10 +52,14 @@ class DiscordIPC {
     if (!this.sock) throw new Error("Discord is not running (no IPC pipe): " + (lastErr && lastErr.code));
 
     return new Promise((resolve, reject) => {
+      let opened = false;
       const fail = (err) => {
+        clearTimeout(timer);
         this.ready = false;
+        this.sock.destroy();
         reject(err);
       };
+      const timer = setTimeout(() => fail(new Error("Discord did not answer")), READY_TIMEOUT_MS);
       this.sock.on("data", (chunk) => {
         this.buf = Buffer.concat([this.buf, chunk]);
         while (this.buf.length >= 8) {
@@ -66,7 +71,8 @@ class DiscordIPC {
           if (op === OP.PING) this.sock.write(encode(OP.PONG, payload));
           else if (op === OP.CLOSE) fail(new Error("Discord closed the connection: " + JSON.stringify(payload)));
           else if (payload.evt === "READY") {
-            this.ready = true;
+            clearTimeout(timer);
+            this.ready = opened = true;
             resolve(payload.data && payload.data.user);
           } else if (payload.evt === "ERROR") {
             if (this.ready) this.onError(payload.data);
@@ -77,8 +83,8 @@ class DiscordIPC {
         }
       });
       this.sock.on("close", () => {
-        this.ready = false;
-        this.onClose();
+        fail(new Error("Discord closed the connection before it was ready")); // no effect once ready
+        if (opened) this.onClose();
       });
       this.sock.on("error", fail);
       this.sock.write(encode(OP.HANDSHAKE, { v: 1, client_id: this.clientId }));

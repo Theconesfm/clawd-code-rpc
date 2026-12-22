@@ -8,7 +8,7 @@ const path = require("path");
 const PROJECTS = path.join(os.homedir(), ".claude", "projects");
 
 function isRealPrompt(e) {
-  if (e.type !== "user" || e.isMeta || !e.message || e.message.role !== "user") return false;
+  if (e.type !== "user" || e.isMeta || e.isCompactSummary || !e.message || e.message.role !== "user") return false;
   const c = e.message.content;
   if (typeof c === "string") return !c.startsWith("<"); // skip command/system wrappers
   return Array.isArray(c) && c.some((p) => p.type === "text") && !c.some((p) => p.type === "tool_result");
