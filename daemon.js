@@ -1,9 +1,10 @@
 // Presence daemon: watches sessions/ (written by hook.js) and shows it on your Discord profile.
 // Layout follows claude-rpc (MIT, github.com/rar-file/claude-rpc); the large images are
-// claude-rpc's hosted GIFs. Started by hook.js; exits on its own when no session is active.
+// claude-rpc's hosted GIFs. Started by hook.js; exits on its own when Claude closes.
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const { execFile } = require("child_process");
 const { DiscordIPC } = require("./discord-ipc");
 const { sessionStats, lifetimeStats } = require("./stats");
 const { claim, beat, release } = require("./pidfile");
@@ -17,9 +18,10 @@ const STALE_MS = 15 * 60 * 1000; // no hook event or transcript write for 15 min
 const STUCK_MS = 5 * 60 * 1000; // any busy status with no activity for 5 min: treat as idle
 const PRUNE_MS = 24 * 60 * 60 * 1000; // delete session files untouched for a day
 const LOG_MAX = 256 * 1024; // trim the log to its last quarter at startup when larger than this
-const EXIT_AFTER_IDLE_MS = 5 * 60 * 1000; // exit when nothing is active for 5 min
-// Exit when you haven't sent a prompt for this long (config.afkMinutes, default 5; 0 turns it off).
-const AFK_MS = (Number.isFinite(config.afkMinutes) ? config.afkMinutes : 5) * 60 * 1000;
+const EXIT_AFTER_IDLE_MS = 5 * 60 * 1000; // if Claude's process can't be seen: exit when nothing is active for 5 min
+const CLAUDE_CHECK_MS = 10000;
+// Optional: exit when you haven't sent a prompt for this long and Claude isn't working (config.afkMinutes, default off).
+const AFK_MS = (Number.isFinite(config.afkMinutes) ? config.afkMinutes : 0) * 60 * 1000;
 const MIN_UPDATE_MS = 5000; // Discord allows about 5 updates per 20 s
 const IDLE_ROTATE_MS = 20000;
 const LIFETIME_REFRESH_MS = 30 * 60 * 1000;
@@ -164,6 +166,24 @@ let idleSince = Date.now();
 let pending = null;
 let busy = false;
 let exiting = false;
+let lastSession = null;
+let claudeOpen = false;
+let claudeCheckedAt = 0;
+
+// Exit when Claude (the desktop app or the CLI) closes. An npm install on Windows runs as node.exe and is
+// never seen here, so "not running" only counts once a Claude process has been seen.
+function checkClaude() {
+  if (Date.now() - claudeCheckedAt < CLAUDE_CHECK_MS) return;
+  claudeCheckedAt = Date.now();
+  const win = process.platform === "win32";
+  const [cmd, args] = win ? ["tasklist", ["/FI", "IMAGENAME eq claude.exe", "/FO", "CSV", "/NH"]] : ["pgrep", ["-ix", "claude"]];
+  execFile(cmd, args, { windowsHide: true, timeout: 5000 }, (err, out) => {
+    if (err && (win || err.code !== 1)) return; // the check itself failed; pgrep exits 1 for "none found"
+    const open = win ? /claude\.exe/i.test(out) : !err;
+    if (claudeOpen && !open) shutdown("Claude was closed");
+    claudeOpen = open;
+  });
+}
 let connectError = "";
 
 async function ensureConnected() {
@@ -207,12 +227,14 @@ async function tick() {
 
 async function update() {
   if (!beat()) return shutdown("another daemon took over");
-  const cur = currentSession();
+  checkClaude();
+  let cur = currentSession();
+  if (cur.session) lastSession = cur.session;
+  else if (claudeOpen && lastSession) cur = { session: { ...lastSession, status: "idle" }, count: 0 }; // stay on as idle
   if (cur.session) idleSince = Date.now();
   else if (Date.now() - idleSince > EXIT_AFTER_IDLE_MS) return shutdown("no active sessions");
-  if (AFK_MS > 0) {
-    if (Date.now() - lastPrompt > AFK_MS) return shutdown(`AFK: no prompt for ${Math.round(AFK_MS / 60000)} min`);
-  }
+  const working = cur.session && (cur.session.status === "working" || cur.session.status === "thinking");
+  if (AFK_MS > 0 && !working && Date.now() - lastPrompt > AFK_MS) return shutdown(`AFK: no prompt for ${config.afkMinutes} min`);
 
   if (!(await ensureConnected())) return;
   const activity = buildActivity(cur);

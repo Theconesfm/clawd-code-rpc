@@ -14,7 +14,7 @@ Each state has its own animated Clawd picture and a coloured status badge, plus 
 
 - **Small:** about 400 lines of plain Node with no dependencies. It talks to Discord over its local IPC pipe.
 - **Private:** everything is read from your local Claude Code transcripts. Nothing is sent anywhere except to the Discord app on your machine.
-- **Automatic:** Claude Code's hooks start the background process, which exits by itself 5 minutes after your last session ends, or after 5 minutes without a prompt from you (set `afkMinutes` in `config.json`; `0` turns this off). It starts again on your next prompt.
+- **Automatic:** Claude Code's hooks start the background process, which stays on until you close Claude. If the desktop app keeps running in the tray, quit it from there. It starts again on your next prompt.
 
 ## Setup
 
@@ -47,6 +47,7 @@ To uninstall, run `node install.js --uninstall`.
 | `defaultProjectVisibility` | `"hide"` hides every project name unless listed as `"show"` |
 | `rename` | `{"my-folder": "My Game"}` shows a nicer project name |
 | `scratchName` | The label for Claude desktop's temporary "No folder" workspaces |
+| `afkMinutes` | Turns the status off after this many minutes without a prompt, once Claude isn't working. Off by default |
 | `buttons` | Up to two `{"label": "...", "url": "https://..."}` buttons. Discord hides your own buttons from you |
 
 ## How it works

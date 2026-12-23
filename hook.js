@@ -63,7 +63,7 @@ function main(input) {
       s.background = false;
     } else if (event === "UserPromptSubmit") {
       s.status = "thinking";
-      s.lastPrompt = now; // the daemon turns off after afkMinutes without one
+      s.lastPrompt = now; // for the optional afkMinutes setting
       s.tool = s.file = null;
       s.background = false;
     } else if (event === "PreToolUse") {

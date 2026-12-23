@@ -17,6 +17,13 @@ function copy(t) {
     path.join(dir, "fake.js"),
     `const { EventEmitter } = require("events"), fs = require("fs");
     const note = (s) => fs.appendFileSync(${JSON.stringify(path.join(dir, "sent.log"))}, s + "\\n");
+    // Fake process list: claude.txt says whether Claude is open; without it the check fails.
+    require("child_process").execFile = (cmd, args, opts, done) => setImmediate(() => {
+      let s;
+      try { s = fs.readFileSync(${JSON.stringify(path.join(dir, "claude.txt"))}, "utf8"); } catch { return done({ code: "ENOENT" }, ""); }
+      const open = s === "open";
+      done(process.platform === "win32" || open ? null : { code: 1 }, open ? '"claude.exe","1"' : "INFO: none");
+    });
     require("net").createConnection = () => {
       const s = new EventEmitter();
       note("CONNECT");
@@ -50,7 +57,7 @@ function daemon(t, dir, extra) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), "utf8");
 async function until(fn) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 250; i++) {
     try {
       if (fn()) return;
     } catch {}
@@ -115,6 +122,36 @@ test("only one of several daemons stays, and it shows hook updates", async (t) =
   fs.writeFileSync(path.join(dir, "daemon.pid"), "1"); // another daemon took over
   await until(() => all.every((p) => p.exitCode !== null));
   assert.equal(read(dir, "daemon.pid"), "1");
+});
+
+test("stays on as idle after the session ends, and exits when Claude closes", async (t) => {
+  const dir = copy(t);
+  fs.writeFileSync(path.join(dir, "claude.txt"), "open");
+  await hook(dir, { hook_event_name: "Stop", session_id: "a" });
+  fs.rmSync(path.join(dir, "daemon.pid"), { force: true });
+  const p = daemon(t, dir);
+  await until(() => read(dir, "sent.log").includes("Idle in proj"));
+  await hook(dir, { hook_event_name: "SessionEnd", session_id: "a" });
+  await sleep(7000);
+  assert.equal(p.exitCode, null);
+  assert.ok(!read(dir, "sent.log").includes('"activity":null'));
+  fs.writeFileSync(path.join(dir, "claude.txt"), "closed");
+  await until(() => p.exitCode !== null);
+  assert.match(read(dir, "daemon.log"), /Claude was closed/);
+  assert.match(read(dir, "sent.log"), /"activity":null/);
+});
+
+test("afkMinutes waits until Claude stops working", async (t) => {
+  const dir = copy(t);
+  fs.writeFileSync(path.join(dir, "config.json"), '{"clientId":"123456789012345678","afkMinutes":0.02}');
+  await hook(dir, { hook_event_name: "PreToolUse", session_id: "a", tool_name: "Bash" });
+  const p = daemon(t, dir);
+  await until(() => read(dir, "sent.log").includes("Working in proj"));
+  await sleep(7000);
+  assert.equal(p.exitCode, null);
+  await hook(dir, { hook_event_name: "Stop", session_id: "a" });
+  await until(() => p.exitCode !== null);
+  assert.match(read(dir, "daemon.log"), /AFK/);
 });
 
 test("a silent Discord gets one connection at a time", async (t) => {
