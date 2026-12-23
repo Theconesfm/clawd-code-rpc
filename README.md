@@ -5,6 +5,7 @@ Shows what Claude Code is doing on your Discord profile, live:
 | When | Line 1 | Line 2 |
 |---|---|---|
 | A tool is running | Working in *project* | Edit · server.lua · 48.2k tokens |
+| Claude's turn is over but background work is still running | Working in *project* | Background work · 48.2k tokens |
 | After you send a prompt | Thinking in *project* | Opus 5.5 · 14 prompts · 61.0k tokens |
 | Claude needs permission | Waiting on you · *project* | Opus 5.5 · permission needed |
 | Idle | 23-day streak | Day 53 · 1,284 sessions |

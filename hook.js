@@ -60,10 +60,12 @@ function main(input) {
   } else {
     if (event === "SessionStart") {
       s.status = "idle";
+      s.background = false;
     } else if (event === "UserPromptSubmit") {
       s.status = "thinking";
       s.lastPrompt = now; // the daemon turns off after afkMinutes without one
       s.tool = s.file = null;
+      s.background = false;
     } else if (event === "PreToolUse") {
       s.status = "working";
       s.tool = toolLabel(input.tool_name);
@@ -71,11 +73,18 @@ function main(input) {
       const f = ti.file_path || ti.notebook_path || ti.path;
       s.file = typeof f === "string" ? f : null;
     } else if (event === "Notification") {
-      s.status = "notification";
-      s.note = /permission/i.test(input.message || "") ? "permission needed" : "needs your input";
+      const permission = /permission/i.test(input.message || "");
+      // The "waiting for your input" reminder also fires while background work is still running.
+      if (permission || !s.background) {
+        s.status = "notification";
+        s.note = permission ? "permission needed" : "needs your input";
+      }
     } else if (event === "Stop") {
-      s.status = "idle";
-      s.tool = s.file = null;
+      // The turn is over, but commands or agents it left in the background may still be working.
+      s.background = Array.isArray(input.background_tasks) && input.background_tasks.length > 0;
+      s.status = s.background ? "working" : "idle";
+      s.tool = s.background ? "Background work" : null;
+      s.file = null;
     }
     fs.mkdirSync(SESSIONS, { recursive: true });
     const tmp = `${file}.${process.pid}`;

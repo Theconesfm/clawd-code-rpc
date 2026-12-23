@@ -73,6 +73,23 @@ test("parallel hooks lose nothing and leave no temp files", async (t) => {
   assert.ok(!fs.existsSync(path.join(dir, "evil.json")));
 });
 
+test("a turn that ends with background work still shows as working", async (t) => {
+  const dir = copy(t);
+  const after = async (input) => {
+    await hook(dir, { session_id: "a", ...input });
+    const { status, tool, note } = JSON.parse(read(dir, "sessions/a.json"));
+    return [status, tool, note].filter(Boolean).join("|");
+  };
+  const reminder = { hook_event_name: "Notification", message: "Claude is waiting for your input" };
+  const task = { id: "1", type: "shell", status: "running", description: "render" };
+  assert.equal(await after({ hook_event_name: "Stop", background_tasks: [task] }), "working|Background work");
+  assert.equal(await after(reminder), "working|Background work");
+  assert.equal(await after({ hook_event_name: "Notification", message: "Claude needs your permission" }), "notification|Background work|permission needed");
+  assert.equal(await after({ hook_event_name: "Stop", background_tasks: [] }), "idle|permission needed");
+  assert.equal(await after(reminder), "notification|needs your input");
+  assert.match(await after({ hook_event_name: "Stop" }), /^idle/);
+});
+
 test("a stale daemon.pid naming another live program does not count as running", (t) => {
   const dir = copy(t);
   const pid = require(path.join(dir, "pidfile.js"));
